@@ -30,27 +30,46 @@ def grid(tf, n=300):
 
 
 def plot_contour(tf, res, X1, X2, Z):
-    fig, ax = plt.subplots(figsize=(8, 6.5))
+
+    snapshots = res["snapshots"]
+    fig, axes = plt.subplots(2, 2, figsize=(10, 8), layout="constrained")
+    ax = axes[0, 0]
     zl = Z - Z.min() + 1e-9
-    cs = ax.contourf(X1, X2, np.log10(zl), levels=40, cmap="viridis", alpha=0.85)
-    fig.colorbar(cs, ax=ax, label="lg(f − min f + 1e−9)")
-    styles = [("o", "#ffae25", 20), ("s", "#2c7fb8", 45),
-              ("^", "#ed75b7", 85), ("D", "#59358e", 60)]
-    for (nfe, name, pts), (marker, color, size) in zip(res["snapshots"], styles):
-        ax.scatter(pts[:, 0], pts[:, 1], s=size, marker=marker, facecolors="none",
-                   edgecolors=color, linewidths=1.2, label=f"{name} (NFE={nfe})")
+    cs = ax.contourf(X1, X2, np.log10(zl), levels=40, cmap="viridis")
+    fig.colorbar(cs, ax=ax, label="lg(f − минимум по сетке + 10⁻⁹)", shrink=0.85)
+    if snapshots:
+        nfe, name, pts = snapshots[0]
+        ax.scatter(*pts.T, s=22, facecolors="none", edgecolors="#ff9e1b",
+                   label=f"{name} · NFE {nfe}")
     path = res["path"]
     if len(path):
-        ax.plot(path[:, 0], path[:, 1], color="white", lw=1.1,
-                alpha=0.9, label="траектория лучшей точки")
-    for p in tf.x_star:
-        ax.plot(*p, "w*", ms=14, mec="k", label=None)
-    ax.plot(*res["x"], "rx", ms=12, mew=2.5, label="найденное решение")
-    ax.set_xlabel("x1"); ax.set_ylabel("x2")
-    ax.set_title(f"{tf.title}: популяция и решение (★ — x*)")
+        ax.plot(*path.T, color="white", lw=1.2, label="Улучшения рекорда")
+    ax.scatter(*np.asarray(tf.x_star).T, marker="*", c="white", edgecolors="black",
+               s=75, label="Известные минимумы")
+    ax.scatter(*res["x"], marker="x", c="#cc2929", s=65, zorder=5, label="Итог поиска")
+    ax.set_title(f"{tf.title}: вся область")
     ax.set_aspect("equal")
-    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2)
-    fig.tight_layout(); fig.savefig(IMG / "contour.png", dpi=140); plt.close(fig)
+    ax.set_xlabel("x₁")
+    ax.set_ylabel("x₂")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, fontsize=8)
+
+    for panel in axes.flat[1:]:
+        panel.set_visible(False)
+    for panel, (nfe, name, pts) in zip(list(axes.flat)[1:], snapshots[1:]):
+        panel.set_visible(True)
+        center = (pts.max(axis=0) + pts.min(axis=0)) / 2
+        delta = pts - center
+        radius = max(1.25 * np.max(np.abs(delta)), 1e-12)
+        panel.scatter(*delta.T, facecolors="none", edgecolors="#165983", s=32)
+        panel.set(xlim=(-radius, radius), ylim=(-radius, radius), aspect="equal")
+        panel.set_title(f"{name} · NFE {nfe}", fontsize=10)
+        panel.set_xlabel(f"x₁ − ({center[0]:.15f})", fontsize=8)
+        panel.set_ylabel(f"x₂ − ({center[1]:.15f})", fontsize=8)
+        panel.ticklabel_format(style="sci", scilimits=(-2, 2), useOffset=False)
+        panel.tick_params(labelsize=8)
+        panel.grid(alpha=0.25)
+    fig.savefig(IMG / "contour.png", dpi=150)
+    plt.close(fig)
 
 
 def plot_convergence(tf, res):
@@ -59,33 +78,39 @@ def plot_convergence(tf, res):
     fig, ax = plt.subplots(figsize=(7, 4))
     ax.semilogy(np.arange(1, len(e) + 1), e, lw=1.6)
     for nfe, name in res.get("switches", []):
-        ax.axvline(nfe, color="gray", ls="--", lw=1)
-        ax.text(nfe, 0.96, f"{name} ", rotation=90, va="top", ha="right", fontsize=8,
-                transform=ax.get_xaxis_transform(),
-                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.8))
+        ax.axvline(nfe, color="gray", ls="--", lw=1, label=f"{name} · NFE {nfe}")
     ax.axhline(tf.eps, color="tab:red", ls=":", label="порог успеха ε")
     ax.set_xlabel("число вычислений f"); ax.set_ylabel("нормированная ошибка лучшего решения")
-    ax.set_title("Сходимость"); ax.legend(); ax.grid(alpha=0.3, which="both")
+    ax.set_title("Сходимость · seed=1"); ax.legend(); ax.grid(alpha=0.3, which="both")
     fig.tight_layout(); fig.savefig(IMG / "convergence.png", dpi=140); plt.close(fig)
 
 
 def plot_box(tf, runs, nfe, variants):
+
     data, labels = [], []
-    print("| Метод | Доля успехов | Медиана lg e | Среднее время, с | Медиана f |")
-    print("|---|---|---|---|---|")
+    print("| Метод | Успех | A | Q | Медиана времени, с | Медиана f | Медиана NFE до успеха |")
+    print("|---|---|---|---|---|---|---|")
     for label, params in variants:
         run_once(tf, 1, nfe, **params)  # прогрев
-        rows = [run_once(tf, seed, nfe, **params)[0] for seed in range(1, runs + 1)]
+        trials = [run_once(tf, seed, nfe, **params) for seed in range(1, runs + 1)]
+        rows = [row for row, _ in trials]
         errors = np.array([row["e"] for row in rows])
-        log_errors = np.log10(np.maximum(errors, 1e-32))
-        data.append(log_errors)
+        data.append(np.log10(np.maximum(errors, 1e-32)))
         labels.append(label)
-        sr = np.mean([row["success"] for row in rows])
-        accuracy = np.median(np.log10(np.maximum(errors, 1e-12)))
-        mean_time = np.mean([row["time_s"] for row in rows])
+        score = np.log10(np.maximum(errors, 1e-12))
+        q1, q3 = np.percentile(score, [25, 75])
+        first_hits = []
+        for _, result in trials:
+            hits = np.flatnonzero(tf.error(np.asarray(result["history"])) <= tf.eps)
+            if hits.size:
+                first_hits.append(hits[0] + 1)
+        first_hit = f"{np.median(first_hits):g}" if first_hits else "нет успехов"
+        success = np.mean([row["success"] for row in rows])
+        median_time = np.median([row["time_s"] for row in rows])
         median_f = np.median([row["f"] for row in rows])
-        print(f"| {label} | {sr:.1%} | {accuracy:.4f} | {mean_time:.4f} | {median_f:.6g} |")
-    fig, ax = plt.subplots(figsize=(7, 4))
+        print(f"| {label} | {success:.1%} | {np.median(score):.4f} | {q3-q1:.4f} | "
+              f"{median_time:.4f} | {median_f:.6g} | {first_hit} |")
+    fig, ax = plt.subplots(figsize=(8, 4))
     ax.boxplot(data)
     ax.set_xticks(range(1, len(labels) + 1), labels)
     ax.axhline(np.log10(tf.eps), color="tab:red", ls=":", label="порог успеха ε")
@@ -98,7 +123,7 @@ def plot_surface(X1, X2, Z, tf):
     ax = fig.add_subplot(projection="3d")
     s = slice(None, None, 3)
     ax.plot_surface(X1[s, s], X2[s, s], Z[s, s], cmap="viridis", lw=0, antialiased=True)
-    ax.set_title(tf.title); ax.set_xlabel("x1"); ax.set_ylabel("x2")
+    ax.set_title(tf.title); ax.set_xlabel("x1"); ax.set_ylabel("x2"); ax.set_zlabel("f(x₁, x₂)")
     fig.tight_layout(); fig.savefig(IMG / "surface.png", dpi=140); plt.close(fig)
 
 
@@ -120,7 +145,7 @@ if __name__ == "__main__":
     plot_surface(X1, X2, Z, tf)
     plot_box(tf, a.runs, a.nfe, [
         ("ACO_R + Нелдер-Мид", {}),
-        ("Только ACO_R", {"global_share": 1.0}),
-        ("Только Нелдер-Мид", {"global_share": 0.0}),
+        ("ACO_R", {"global_share": 1.0}),
+        ("Нелдер-Мид с перезапусками", {"global_share": 0.0}),
     ])
     print("Рисунки сохранены в img/")

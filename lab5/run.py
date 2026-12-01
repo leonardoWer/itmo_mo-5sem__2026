@@ -40,8 +40,12 @@ def run_once(tf, seed, nfe, **params):
     elapsed = time.perf_counter() - t0
     if res["nfe"] != cf.nfe:
         raise RuntimeError("Внутренний и внешний счётчики NFE не совпали")
-    x = np.clip(np.asarray(res["x"], dtype=float), tf.lower, tf.upper)
-    fx = tf(x)                                   # независимый пересчёт значения
+    x = np.asarray(res["x"], dtype=float)
+    if x.shape != (2,) or not np.isfinite(x).all() or np.any((x < tf.lower) | (x > tf.upper)):
+        raise RuntimeError("Оптимизатор вернул некорректную точку")
+    fx = tf(x)  # независимый пересчёт вне бюджета и замера
+    if not np.isfinite(fx) or not np.isclose(fx, res["f"], rtol=1e-12, atol=0.0):
+        raise RuntimeError("Контрольное значение функции не совпало с результатом")
     return {"func": tf.name, "seed": seed, "x1": float(x[0]), "x2": float(x[1]), "f": fx,
             "e": tf.error(fx), "success": bool(tf.error(fx) <= tf.eps and tf.is_feasible(x)),
             "nfe": cf.nfe, "time_s": elapsed}, res

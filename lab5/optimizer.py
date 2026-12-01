@@ -22,6 +22,7 @@ class Budget:
         self.best_x = None
         self.best_score = np.inf
         self.leader = None
+        self.leader_f = np.inf
         self.history, self.switches, self.snapshots, self.path = [], [], [], []
 
     def eval(self, x):
@@ -32,7 +33,7 @@ class Budget:
         violation = sum(max(0.0, g(x)) for g in self.constraints)
         score = fx + 1e6 * violation
         if self.leader is None or score < self.best_score:
-            self.leader, self.best_score = x.copy(), score
+            self.leader, self.best_score, self.leader_f = x.copy(), score, fx
         if violation == 0 and (self.best_x is None or fx < self.best_f):
             self.best_x, self.best_f = x.copy(), fx
             self.path.append(x.copy())
@@ -43,8 +44,10 @@ class Budget:
         self.snapshots.append((self.nfe, name, points.copy()))
 
     def result(self):
-        return dict(x=self.best_x if self.best_x is not None else self.leader,
-                    f=self.best_f, nfe=self.nfe, history=self.history,
+        feasible = self.best_x is not None
+        return dict(x=self.best_x if feasible else self.leader,
+                    f=self.best_f if feasible else self.leader_f, feasible=feasible,
+                    nfe=self.nfe, history=self.history,
                     switches=self.switches, snapshots=self.snapshots,
                     path=np.array(self.path))
 
@@ -87,7 +90,7 @@ def nelder_mead(budget, start, stop, step, tol, initial_score=None):
     values = [budget.eval(start) if initial_score is None else initial_score]
     for axis in range(2):
         if budget.nfe == stop:
-            return budget.lo + width * np.array(simplex)
+            return np.clip(budget.lo + width * np.array(simplex), budget.lo, budget.hi)
         point = unit_start.copy()
         point[axis] += step if point[axis] <= 0.5 else -step
         point, score = evaluate(point)
