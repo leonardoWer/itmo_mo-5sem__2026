@@ -16,5 +16,7 @@
 
 [Лабораторная 4](lab4)
 
+[Лабораторная 5](lab5)
+
 ## Контакты
 [Telegram](https://t.me/leonardo_Wer)
