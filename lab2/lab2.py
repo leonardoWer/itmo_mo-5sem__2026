@@ -122,26 +122,23 @@ def broken_lines(f: Callable, a: float, b: float, eps: float,
 
     g = (lambda x: -f(x)) if maximize else f
 
-    if L is None:
+    automatic_lipschitz = L is None
+    if automatic_lipschitz:
         L = estimate_lipschitz(g, a, b)
 
-    if is_constant_on(g, a, b):
-        # теперь не смотрим по плоскости сетки: если L осталась на минимуме 1.0
-        # значит estimate_lipschitz не нашла ни одного ненулевого наклона
-        # только огда верим константе
-        if L == 1.0:
-            ya = float(g(a))
-            return Result(
-                x_min=a,
-                f_min=(-ya if maximize else ya),
-                iterations=0,
-                elapsed=time.perf_counter() - t0,
-                history=[(a, ya), (b, float(g(b)))],
-                L=L,
-                converged=True,
-                gap=0.0,
-                stop_reason="функция постоянна на отрезке",
-            )
+    if automatic_lipschitz and L == 1.0 and is_constant_on(g, a, b):
+        ya = float(g(a))
+        return Result(
+            x_min=a,
+            f_min=(-ya if maximize else ya),
+            iterations=0,
+            elapsed=time.perf_counter() - t0,
+            history=[(a, ya), (b, float(g(b)))],
+            L=L,
+            converged=True,
+            gap=0.0,
+            stop_reason="функция постоянна на отрезке",
+        )
 
     ya = float(g(a))
     yb = float(g(b))
@@ -167,10 +164,8 @@ def broken_lines(f: Callable, a: float, b: float, eps: float,
             x2, y2 = points[i + 1]
             if x2 - x1 < 1e-15:
                 continue
-            xv = _vertex(x1, y1, x2, y2, L)
-            # вершина должна лежать внутри интервала
-            if xv <= x1 or xv >= x2:
-                xv = 0.5 * (x1 + x2)
+            # При точном L пересечение может совпасть с концом интервала.
+            xv = min(x2, max(x1, _vertex(x1, y1, x2, y2, L)))
             R = _broken_value_at(xv, points, L)
             if R < best_R:
                 best_R = R
@@ -179,15 +174,16 @@ def broken_lines(f: Callable, a: float, b: float, eps: float,
         # критерий остановки: истинный минимум лежит в [best_R, f_best]
         f_best = min(y for _, y in points)
         gap = f_best - best_R
-        if abs(gap) <= 1e-15:
-            converged = True
-            stop_reason = "функция постоянна на рассмотренных точках"
-            break
         if gap < -1e-12:
             converged = False
             stop_reason = (
                 "отрицательный разрыв: L занижена или функция не липшицева"
             )
+            break
+        if gap <= eps:
+            gap = max(0.0, gap)
+            converged = True
+            stop_reason = "достигнута точность eps"
             break
 
         # защита от зацикливания: если точка почти совпала с имеющейся,
